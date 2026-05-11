@@ -2,9 +2,9 @@
 
 Run Claude Code through NVIDIA NIM.
 
-`nvidia-claude` is a tiny macOS-first wrapper around Claude Code + LiteLLM. It lets you use an NVIDIA NIM model as the backend for Claude Code by putting your NVIDIA API key in one local env file and running one command.
+`nvidia-claude` is a tiny cross-platform wrapper around Claude Code + LiteLLM. It lets you use an NVIDIA NIM model as the backend for Claude Code by putting your NVIDIA API key in one local env file and running one command.
 
-> Status: early prototype, macOS-focused. Windows support is planned for a follow-up commit.
+> Status: early prototype. macOS is tested locally; Windows support is implemented with PowerShell and should be validated on a real Windows machine before release.
 
 ## Why?
 
@@ -39,17 +39,17 @@ qwen/qwen3-coder-480b-a35b-instruct
 
 - One command to launch Claude Code through NVIDIA NIM.
 - Automatic local LiteLLM proxy startup.
-- Local `.env` key storage with `chmod 600`.
+- Local `.env` key storage. macOS uses `chmod 600`; Windows stores it under `%LOCALAPPDATA%`.
 - Helper commands: status, restart, stop, logs.
 - Isolates itself from conflicting Claude Code Bedrock/Vertex/global settings.
 - Drops Anthropic-only parameters NVIDIA NIM rejects, such as `output_config`.
 
 ## Requirements
 
-- macOS for now
+- macOS or Windows
 - Claude Code installed as `claude`
 - Python 3.11+
-- `curl`
+- `curl` on macOS; PowerShell on Windows
 - NVIDIA NIM API key
 
 Install Claude Code if needed:
@@ -64,7 +64,17 @@ Install Python 3.11 on macOS if needed:
 brew install python@3.11
 ```
 
+Install Python 3.11+ on Windows from:
+
+```text
+https://www.python.org/downloads/windows/
+```
+
+PowerShell 7 (`pwsh`) is recommended on Windows. The installer creates a `.cmd` shim that uses `pwsh` when available and falls back to Windows PowerShell.
+
 ## Quick start
+
+### macOS
 
 Clone the repo:
 
@@ -109,6 +119,57 @@ Launch interactive Claude Code through NVIDIA NIM:
 nvidia-claude
 ```
 
+### Windows
+
+Clone the repo:
+
+```powershell
+git clone https://github.com/YOUR_USERNAME/nvidia-claude.git
+cd nvidia-claude
+```
+
+Install:
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+If `pwsh` is not installed but Windows PowerShell is available, try:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Edit your local key file:
+
+```powershell
+notepad "$env:LOCALAPPDATA\nvidia-claude\.env"
+```
+
+Set:
+
+```powershell
+NVIDIA_API_KEY="your-nvidia-api-key-here"
+```
+
+Open a new terminal if the installer updated your PATH, then run:
+
+```powershell
+nvidia-claude --print "Reply with exactly WINDOWS_OK"
+```
+
+Expected:
+
+```text
+WINDOWS_OK
+```
+
+Launch interactive Claude Code through NVIDIA NIM:
+
+```powershell
+nvidia-claude
+```
+
 ## Usage
 
 One-shot prompt:
@@ -143,7 +204,7 @@ nvidia-claude --help
 
 ## Config files
 
-The installer writes runtime files to:
+On macOS, the installer writes runtime files to:
 
 ```text
 ~/.local/share/nvidia-claude/
@@ -151,13 +212,33 @@ The installer writes runtime files to:
   config.yaml
   venv/
   proxy.log
+  proxy.err.log
   proxy.pid
 ```
 
-The command is installed to:
+On Windows, the installer writes runtime files to:
+
+```text
+%LOCALAPPDATA%\nvidia-claude\
+  .env
+  config.yaml
+  venv\
+  proxy.log
+  proxy.err.log
+  proxy.pid
+```
+
+On macOS, the command is installed to:
 
 ```text
 ~/bin/nvidia-claude
+```
+
+On Windows, commands are installed to:
+
+```text
+%USERPROFILE%\bin\nvidia-claude.ps1
+%USERPROFILE%\bin\nvidia-claude.cmd
 ```
 
 If `~/bin` is not on your PATH, add this to `~/.zshrc` or your shell profile:
@@ -178,7 +259,7 @@ NVIDIA_CLAUDE_MODEL="qwen/qwen3-coder-480b-a35b-instruct"
 NVIDIA_CLAUDE_PORT="4000"
 ```
 
-Optional overrides:
+Optional macOS/Linux overrides:
 
 ```bash
 NVIDIA_CLAUDE_HOME="$HOME/.local/share/nvidia-claude"
@@ -186,6 +267,15 @@ NVIDIA_CLAUDE_BIN_DIR="$HOME/bin"
 PYTHON_BIN="python3.11"
 CLAUDE_MODEL="claude-opus-4-6"
 CLAUDE_MAX_TURNS="1"
+```
+
+Optional Windows overrides:
+
+```powershell
+$env:NVIDIA_CLAUDE_HOME="$env:LOCALAPPDATA\nvidia-claude"
+$env:NVIDIA_CLAUDE_PORT="4000"
+$env:CLAUDE_MODEL="claude-opus-4-6"
+$env:CLAUDE_MAX_TURNS="1"
 ```
 
 ## LiteLLM model mapping
@@ -213,12 +303,18 @@ Check proxy status:
 nvidia-claude --status
 ```
 
-Check local model list without making an upstream generation call:
+Check local model list without making an upstream generation call on macOS:
 
 ```bash
 source ~/.local/share/nvidia-claude/.env
 curl -fsS http://127.0.0.1:4000/v1/models \
   -H "Authorization: Bearer $LITELLM_MASTER_KEY"
+```
+
+On Windows:
+
+```powershell
+nvidia-claude --status
 ```
 
 Test the Anthropic-compatible proxy directly:
@@ -283,7 +379,7 @@ additional_drop_params:
 
 Your NVIDIA NIM key is rate-limited or trial quota is being hit. Avoid `/health`; use `/v1/models` for readiness checks.
 
-### `python3.11: command not found`
+### `python3.11: command not found` on macOS
 
 Install Python 3.11:
 
@@ -297,10 +393,35 @@ or run install with another Python 3.11+:
 PYTHON_BIN=python3.12 ./install.sh
 ```
 
+### Python not found on Windows
+
+Install Python 3.11+ from python.org. Make sure the Python launcher (`py`) or `python` is on PATH, then rerun:
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+### PowerShell blocks script execution
+
+Run the installer with a process-local execution policy bypass:
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\install.ps1
+```
+
 ### Port 4000 already in use
+
+macOS:
 
 ```bash
 lsof -nP -iTCP:4000 -sTCP:LISTEN
+nvidia-claude --stop
+```
+
+Windows:
+
+```powershell
+netstat -ano | findstr :4000
 nvidia-claude --stop
 ```
 
@@ -318,7 +439,7 @@ nvidia-claude --stop
 - [x] installer script
 - [x] safe `.env.example`
 - [ ] GitHub Actions shellcheck
-- [ ] Windows support
+- [x] Windows PowerShell support
 - [ ] Linux install docs
 - [ ] model selection helper
 - [ ] uninstall command
@@ -331,10 +452,12 @@ nvidia-claude --stop
 nvidia-claude/
   bin/
     nvidia-claude
+    nvidia-claude.ps1
   templates/
     config.yaml
     .env.example
   install.sh
+  install.ps1
   README.md
   LICENSE
   .gitignore
@@ -342,15 +465,20 @@ nvidia-claude/
 
 ## Windows support
 
-Not in this first cut. The next commit should add a PowerShell wrapper and installer, probably:
+Windows support is included through:
 
 ```text
 bin/nvidia-claude.ps1
 install.ps1
-templates/config.yaml
 ```
 
-The architecture stays the same: Claude Code -> local LiteLLM proxy -> NVIDIA NIM.
+The installer also creates a convenience shim:
+
+```text
+%USERPROFILE%\bin\nvidia-claude.cmd
+```
+
+So users can run `nvidia-claude` from either PowerShell or `cmd.exe`. This should still be tested on a real Windows machine before cutting a release.
 
 ## Credits
 
@@ -369,3 +497,4 @@ MIT
 
 If this gets 1k stars, we pretend it was obvious all along.
 If it gets 10 stars, it was still worth it because it works on our machines.
+

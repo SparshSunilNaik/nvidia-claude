@@ -13,6 +13,13 @@ bash -n bin/nvidia-claude
 bash -n install.sh
 ```
 
+If PowerShell is installed:
+
+```powershell
+[scriptblock]::Create((Get-Content -Raw "bin/nvidia-claude.ps1")) | Out-Null
+[scriptblock]::Create((Get-Content -Raw "install.ps1")) | Out-Null
+```
+
 If ShellCheck is installed:
 
 ```bash
