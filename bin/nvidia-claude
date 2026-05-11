@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE="${NVIDIA_CLAUDE_HOME:-$HOME/.local/share/nvidia-claude}"
+ENV_FILE="$BASE/.env"
+CONFIG_FILE="$BASE/config.yaml"
+VENV_BIN="$BASE/venv/bin"
+PORT="${NVIDIA_CLAUDE_PORT:-4000}"
+HOST="127.0.0.1"
+LOG_FILE="$BASE/proxy.log"
+PID_FILE="$BASE/proxy.pid"
+
+usage() {
+  cat <<'USAGE'
+nvidia-claude: run Claude Code through NVIDIA NIM via a local LiteLLM proxy
+
+Usage:
+  nvidia-claude [claude args...]
+  nvidia-claude --print 'prompt'
+  nvidia-claude --status
+  nvidia-claude --stop
+  nvidia-claude --restart
+  nvidia-claude --logs
+  nvidia-claude --help
+
+Environment/key file:
+  ~/.local/share/nvidia-claude/.env must define NVIDIA_API_KEY.
+USAGE
+}
+
+load_env() {
+  if [[ ! -f "$ENV_FILE" ]]; then
+    echo "Missing $ENV_FILE. Add your key with:" >&2
+    echo "  mkdir -p '$BASE'" >&2
+    echo "  cp templates/.env.example '$ENV_FILE'" >&2
+    echo "  chmod 600 '$ENV_FILE'" >&2
+    echo "Then edit NVIDIA_API_KEY." >&2
+    exit 1
+  fi
+
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+
+  : "${NVIDIA_API_KEY:?NVIDIA_API_KEY missing in $ENV_FILE}"
+  export NVIDIA_NIM_API_KEY="${NVIDIA_NIM_API_KEY:-$NVIDIA_API_KEY}"
+  export LITELLM_MASTER_KEY="${LITELLM_MASTER_KEY:-sk-nvidia-claude-local}"
+  PORT="${NVIDIA_CLAUDE_PORT:-$PORT}"
+}
+
+is_running() {
+  # Do not call /health here: LiteLLM's /health can make live upstream model calls
+  # and quickly burn NVIDIA NIM trial/rate-limit quota. /models only checks proxy readiness.
+  curl -fsS "http://$HOST:$PORT/v1/models" \
+    -H "Authorization: Bearer ${LITELLM_MASTER_KEY:-sk-nvidia-claude-local}" >/dev/null 2>&1
+}
+
+start_proxy() {
+  load_env
+  mkdir -p "$BASE"
+  chmod 700 "$BASE" || true
+  chmod 600 "$ENV_FILE" || true
+
+  if [[ ! -x "$VENV_BIN/litellm" ]]; then
+    echo "LiteLLM is not installed at $VENV_BIN/litellm" >&2
+    echo "Run ./install.sh from the nvidia-claude repo, or reinstall manually." >&2
+    exit 1
+  fi
+
+  if [[ ! -f "$CONFIG_FILE" ]]; then
+    echo "Missing $CONFIG_FILE. Run ./install.sh or copy templates/config.yaml there." >&2
+    exit 1
+  fi
+
+  if is_running; then
+    return 0
+  fi
+
+  echo "Starting NVIDIA Claude proxy on http://$HOST:$PORT ..." >&2
+  nohup "$VENV_BIN/litellm" --config "$CONFIG_FILE" --host "$HOST" --port "$PORT" >"$LOG_FILE" 2>&1 &
+  echo $! > "$PID_FILE"
+
+  for _ in {1..60}; do
+    if is_running; then
+      echo "Proxy ready." >&2
+      return 0
+    fi
+    sleep 0.5
+  done
+
+  echo "Proxy failed to become ready. Last log lines:" >&2
+  tail -n 80 "$LOG_FILE" >&2 || true
+  exit 1
+}
+
+stop_proxy() {
+  if [[ -f "$PID_FILE" ]]; then
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [[ -n "${pid:-}" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      sleep 1
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE"
+  fi
+  echo "Stopped NVIDIA Claude proxy if it was running." >&2
+}
+
+case "${1:-}" in
+  --help|-h)
+    usage; exit 0 ;;
+  --status)
+    load_env
+    if is_running; then echo "running: http://$HOST:$PORT"; else echo "stopped"; fi
+    exit 0 ;;
+  --stop)
+    stop_proxy; exit 0 ;;
+  --restart)
+    stop_proxy; start_proxy; exit 0 ;;
+  --logs)
+    tail -n 120 "$LOG_FILE" 2>/dev/null || true; exit 0 ;;
+esac
+
+start_proxy
+
+# Force Claude Code away from existing Bedrock/AWS config for this wrapper only.
+unset CLAUDE_CODE_USE_BEDROCK AWS_REGION AWS_BEARER_TOKEN_BEDROCK ANTHROPIC_MODEL
+export ANTHROPIC_BASE_URL="http://$HOST:$PORT"
+export ANTHROPIC_API_KEY="${LITELLM_MASTER_KEY:-sk-nvidia-claude-local}"
+
+if [[ "${1:-}" == "--print" ]]; then
+  shift
+  exec claude --bare --setting-sources '' -p "$@" --model "${CLAUDE_MODEL:-claude-opus-4-6}" --max-turns "${CLAUDE_MAX_TURNS:-1}"
+fi
+
+exec claude --setting-sources '' --model "${CLAUDE_MODEL:-claude-opus-4-6}" "$@"

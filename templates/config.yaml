@@ -1,0 +1,23 @@
+model_list:
+  - model_name: claude-opus-4-6
+    litellm_params: &nvidia_nim_backend
+      model: nvidia_nim/qwen/qwen3-coder-480b-a35b-instruct
+      api_base: https://integrate.api.nvidia.com/v1
+      api_key: os.environ/NVIDIA_NIM_API_KEY
+      additional_drop_params:
+        - output_config
+  - model_name: claude-sonnet-4-6
+    litellm_params: *nvidia_nim_backend
+  - model_name: sonnet
+    litellm_params: *nvidia_nim_backend
+  - model_name: opus
+    litellm_params: *nvidia_nim_backend
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 300
+  num_retries: 2
+  set_verbose: false
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
